@@ -2,7 +2,7 @@
 
 ```
 git init .
-git remote add -t \* -f origin https://github.com/lehlud/dotfiles
+git remote add -t \* -f origin https://github.com/lklehnert/dotfiles
 git checkout master
 ```
 
