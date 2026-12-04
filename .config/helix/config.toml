@@ -17,14 +17,7 @@ cursor-line = "warning"
 f = "file_picker_in_current_directory"
 F = "file_picker"
 
-W = ":w"
-q = ":q"
-Q = ":qa!"
-x = ":wq"
 
 B = ':sh hx-git-blame %{cursor_line} "%{buffer_name}"'
 
 m = ':vs %sh{hx-man-file "%{selection}"}'
-
-[keys.insert]
-v = { v = "normal_mode" }

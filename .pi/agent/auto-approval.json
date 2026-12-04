@@ -1,7 +1,0 @@
-{
-  "recentUserPrompts": 10,
-  "requestTimeoutMs": 120000,
-  "sandbox": {
-    "backend": "bwrap"
-  }
-}
