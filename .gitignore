@@ -8,6 +8,8 @@
 !/.gitignore
 !/.bashrc
 
+!/.fedora_packages
+
 !/.local/
 /.local/*
 !/.local/config/

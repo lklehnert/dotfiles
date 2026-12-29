@@ -1,0 +1,17 @@
+sway swaylock swaybg swayidle wofi grim slurp brightnessctl wl-clipboard
+
+podman
+
+# Fonts
+adwaita-fonts-all
+google-noto-sans-fonts google-noto-serif-fonts google-noto-sans-mono-fonts google-noto-color-emoji-fonts
+
+# Brave Origin
+dnf-plugins-core
+https://brave-browser-rpm-release.s3.brave.com/brave-browser.repo
+brave-origin
+
+# Ladybird
+https://rpm.ladybird.org/ladybird.repo
+ladybird
+

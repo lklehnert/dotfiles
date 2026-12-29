@@ -10,8 +10,8 @@
 set $mod Mod4
 
 # Window titles and status bars
-font Noto Sans Mono 10
-set $bar_font Noto Sans Mono 8
+font Adwaita Mono 10
+set $bar_font Adwaita Mono 8
 
 # Match every edge, including the split indicator, to the title bar.
 #                         border   title    text     indicator child_border
@@ -30,6 +30,7 @@ set $term kitty
 set $menu "wofi -S drun --allow-images"
 
 ### Output configuration
+output Virtual-1 scale 2
 #output * bg ~/.local/share/wallpapers/lambda-bg-dark.png fill
 #
 # Example configuration:
@@ -203,7 +204,7 @@ bindsym $mod+r mode "resize"
 #
 # Read `man 5 sway-bar` for more information about this section.
 bar {
-    output eDP-1
+    output *
     position top
     status_command ~/.config/sway/status.sh --notch
     font $bar_font
