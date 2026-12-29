@@ -9,16 +9,28 @@
 # Logo key. Use Mod1 for Alt.
 set $mod Mod4
 
+# Window titles and status bars
+font Noto Sans Mono 10
+set $bar_font Noto Sans Mono 8
+
+# Match every edge, including the split indicator, to the title bar.
+#                         border   title    text     indicator child_border
+client.focused            #285577  #285577  #ffffff  #285577   #285577
+client.focused_inactive   #5f676a  #5f676a  #ffffff  #5f676a   #5f676a
+client.focused_tab_title  #5f676a  #5f676a  #ffffff
+client.unfocused          #222222  #222222  #888888  #222222   #222222
+client.urgent             #900000  #900000  #ffffff  #900000   #900000
+
 # Your preferred terminal emulator
-set $term alacritty
+set $term kitty
 
 # Your preferred application launcher
 # Note: pass the final command to swaymsg so that the resulting window can be opened
 # on the original workspace that the command was run on.
-set $menu rofi -show drun -font "Ubuntu Mono 15" -show-icons
+set $menu "wofi -S drun --allow-images"
 
 ### Output configuration
-output * bg ~/.local/share/wallpapers/lambda-bg-dark.png fill
+#output * bg ~/.local/share/wallpapers/lambda-bg-dark.png fill
 #
 # Example configuration:
 #
@@ -27,17 +39,15 @@ output * bg ~/.local/share/wallpapers/lambda-bg-dark.png fill
 # You can get the names of your outputs by running: swaymsg -t get_outputs
 
 ### Idle configuration
-#
-# Example configuration:
-#
-# exec swayidle -w \
-#          timeout 300 'swaylock -f -c 000000' \
-#          timeout 600 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' \
-#          before-sleep 'swaylock -f -c 000000'
-#
-# This will lock your screen after 300 seconds of inactivity, then turn off
-# your displays after another 300 seconds, and turn your screens back on when
-# resumed. It will also lock your screen before your computer goes to sleep.
+# Sway handles the lid even when docked. Let logind defer sleep until locked.
+exec systemd-inhibit --what=handle-lid-switch --who=Sway --why='Sway handles lid close' \
+    swayidle -w \
+    timeout 300 '~/.config/sway/lock.sh' \
+    timeout 600 'systemd-ac-power --verbose | grep -qx no && systemctl --no-block suspend' \
+    before-sleep '~/.config/sway/lock.sh'
+
+set $suspend exec ~/.config/sway/lock.sh && systemctl suspend
+bindswitch --locked lid:on $suspend
 
 ### Input configuration
 #
@@ -55,11 +65,13 @@ output * bg ~/.local/share/wallpapers/lambda-bg-dark.png fill
 
 input * {
     # keyboard options
-    xkb_layout us,de
-    xkb_options "grp:win_space_toggle"
+    xkb_layout de
+    xkb_variant neo
+    #xkb_options "grp:win_space_toggle"
 
     # touchpad options
-    tap enabled
+    #tap enabled
+    natural_scroll disabled
 }
 
 ### Key bindings
@@ -169,6 +181,8 @@ input * {
 # Resizing containers:
 #
 mode "resize" {
+    bindswitch --locked lid:on $suspend
+
     # left will shrink the containers width
     # right will grow the containers width
     # up will shrink the containers height
@@ -189,15 +203,12 @@ bindsym $mod+r mode "resize"
 #
 # Read `man 5 sway-bar` for more information about this section.
 bar {
+    output eDP-1
     position top
-
-    # When the status_command prints a new line to stdout, swaybar updates.
-    # The default just shows the current date and time.
-    status_command while ~/.config/sway/status.sh; do sleep 0.15; done
-    font "Ubuntu Mono Regular 14"
-    
-    status_padding 8
-     
+    status_command ~/.config/sway/status.sh --notch
+    font $bar_font
+    status_padding 6
+    status_edge_padding 18
 
     colors {
         statusline #ffffff
@@ -206,33 +217,52 @@ bar {
     }
 }
 
-# Backlight controls
-exec "light -N 5; light -I"
-bindsym XF86MonBrightnessUp exec "light -A 10 && light -O"
-bindsym XF86MonBrightnessDown exec "light -U 10 && light -O"
+# Keep the continuous status line on both external display ports.
+bar {
+    output DP-1
+    output DP-2
+    position top
+    status_command while ~/.config/sway/status.sh; do sleep 0.5; done
+    font $bar_font
+    status_padding 6
 
-# Audio controls
-bindsym XF86AudioMute exec pactl set-sink-mute @DEFAULT_SINK@ toggle
-bindsym XF86AudioRaiseVolume exec pactl set-sink-volume @DEFAULT_SINK@ +5%
-bindsym XF86AudioLowerVolume exec pactl set-sink-volume @DEFAULT_SINK@ -5%
+    colors {
+        statusline #ffffff
+        background #323232
+        inactive_workspace #32323200 #32323200 #5c5c5c
+    }
+}
+
+# Display brightness (25 of 500 nits is the panel's 5% floor)
+bindsym XF86MonBrightnessUp exec brightnessctl -q -c backlight set +10%
+bindsym XF86MonBrightnessDown exec brightnessctl -q -c backlight --min-value=25 set 10%-
+
+# Shift + display brightness controls the keyboard backlight on the Air.
+bindsym Shift+XF86MonBrightnessUp exec brightnessctl -q -d kbd_backlight set +10%
+bindsym Shift+XF86MonBrightnessDown exec brightnessctl -q -d kbd_backlight --min-value=0 set 10%-
+
+# PipeWire volume and microphone
+bindsym --no-repeat XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+bindsym XF86AudioRaiseVolume exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+bindsym --no-repeat XF86AudioMicMute exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+
+# Media playback
+bindsym --no-repeat XF86AudioPrev exec playerctl previous
+bindsym --no-repeat XF86AudioPlay exec playerctl play-pause
+bindsym --no-repeat XF86AudioNext exec playerctl next
 
 # Configure Gaps
 gaps inner 10
 
-# Set font
-font "Ubuntu Mono Regular 14"
+bindsym --no-repeat $mod+l exec ~/.config/sway/lock.sh
+bindsym $mod+Shift+m $suspend
 
-# Screenlock binding
-bindsym $mod+m exec sh -c "swaylock --color 101010 & systemctl suspend"
-
-# Start/Restart gnome keyring
-exec gnome-keyring-daemon -r -d
+# Reuse the session keyring so unlocked collections stay available.
+exec systemctl --user start gnome-keyring-daemon.service
 
 # Make Gnome Shell available
 bindsym $mod+Shift+g exec MUTTER_DEBUG_DUMMY_MODE_SPECS=1700x1080 gnome-shell --nested --wayland
-bindsym Print exec grim -g "$(slurp)" - | wl-copy
+bindsym $mod+Shift+s exec grim -g "$(slurp)" - | wl-copy
 
 include /etc/sway/config.d/*
-
-exec_always ~/.config/sway/clamshell.sh
-

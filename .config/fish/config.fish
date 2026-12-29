@@ -59,7 +59,13 @@ alias hx="helix"
 
 alias o="command xdg-open"
 
-alias host="lubox host-exec bash"
+if set -q LUBOX_CONTAINER_NAME
+    alias run-on-host="lubox host-exec"
+else
+    alias run-on-host="command"
+end
+alias host="run-on-host bash"
+alias roh="run-on-host"
 
 alias power-mode="run-on-host powerprofilesctl get"
 alias power-saver="run-on-host powerprofilesctl set power-saver"
@@ -70,7 +76,5 @@ alias restart-hyprpaper="echo 'bash -c \'~/.config/hypr/start-hyprpaper.sh & dis
 
 alias reboot="run-on-host systemctl reboot"
 alias hibernate="run-on-host systemctl hibernate"
-
-alias roh="run-on-host"
 
 alias neohelp="o ~/.local/share/_help/neo2-mapping.pdf"

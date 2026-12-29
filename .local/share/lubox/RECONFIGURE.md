@@ -21,8 +21,8 @@ that immutable image, and checks its configuration before switching names.
 Installed packages remain in the snapshot. Existing named volumes and bind
 mounts are reused; their contents are not copied into the snapshot image.
 The original container and snapshot remain as backups. The replacement remains
-stopped until the operator starts it. Cold start prepares the private delegation;
-Pi discovers it automatically without another device configuration field.
+stopped until the operator starts it. A cold start prepares the private
+resource delegation under `/sys/fs/cgroup/lubox-actions` when requested.
 
 The original Podman create record must match the inspected image and command.
 Only supported options with explicit values are replayed. Unknown options,
@@ -45,10 +45,4 @@ rename it to another unused name, and rename the printed original backup to
 the original container name. Start it through Lubox. Do not use `rm --volumes`:
 the original and replacement intentionally refer to the same mounted data.
 
-Unit checks and an offline integration harness live in
-`.pi/agent/extensions/auto-approval/development/test-lubox-reconfigure*.py`.
-The integration harness uses only a locally available Lubox image and randomly
-named test containers, a test volume, a synthetic engine secret and a temporary
-bind directory. It checks both `--bwrap` and subsequent `--cgroup-limits`
-migration, data and executable preservation, secret references and working
-bwrap/cgroup delegation. It never stops or migrates the current box.
+Run the offline checks with `python3 ~/.local/share/lubox/test_lubox.py`.

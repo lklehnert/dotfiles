@@ -1,51 +1,26 @@
-window {
-  font-family: "DejaVu Sans", "Font Awesome 5 Free";
-  margin: 0px;
-  border: 1px solid rgba(0, 0, 0, 0.9);
-  background-color: rgba(29, 31, 33, 0.95);
-  border-radius: 10px;
-}
-
-#input {
-  margin: 5px;
-  border: none;
-  color: #f8f8f2;
-  background-color: rgba(55, 59, 65, 0.95);
-}
-
-#inner-box {
-  margin: 5px;
-  border: none;
-  background-color: transparent;
+* {
+  font: 10pt "Noto Sans Mono";
+  color: white;
+  border-radius: 0;
 }
 
 #outer-box {
-  margin: 5px;
-  border: none;
-  background-color: transparent;
+  background: #323232;
+  border: 2px solid #285577;
 }
 
-#scroll {
-  margin: 0px;
+#input {
+  background: #222;
   border: none;
+  box-shadow: none;
 }
 
-#text {
-  margin: 5px;
-  border: none;
-  color: #c5c8c6;
-}
+#entry { padding: 4px 8px; }
+#entry:selected { background: #285577; }
+#text { margin-left: 8px; }
 
-#entry {
-  border: none;
-}
-
-#entry:focus {
-  border: none;
-}
-
-#entry:selected {
-  background-color: rgba(55, 59, 65, 0.95);
-  border-radius: 5px;
-  border: none;
+#expander-box {
+  background: #222;
+  margin: 4px -8px -4px;
+  padding-left: 48px;
 }

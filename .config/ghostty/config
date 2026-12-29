@@ -6,7 +6,7 @@ font-size = 16
 window-padding-x = 0
 window-padding-y = 0
 
-command = /bin/sh -lc 'exec "$HOME/.local/bin/termemu-lubox-shell"'
+command = /bin/sh -c 'exec "$HOME/.local/bin/lubox" enter-default --terminal'
 
 env = TERMINAL=ghostty
 
