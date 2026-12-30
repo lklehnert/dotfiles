@@ -10,6 +10,8 @@
 
 !/.fedora_packages
 
+!/.fileroot/
+
 !/.local/
 /.local/*
 !/.local/config/
