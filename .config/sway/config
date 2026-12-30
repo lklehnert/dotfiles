@@ -75,6 +75,9 @@ input * {
     natural_scroll disabled
 }
 
+# Disable pointer acceleration in virtual machines.
+exec_always systemd-detect-virt --vm --quiet && swaymsg --quiet 'input * accel_profile flat'
+
 ### Key bindings
 #
 # Basics:
