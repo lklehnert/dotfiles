@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+    printf 'sandboxed-codex: %s\n' "$*" >&2
+    exit 1
+}
+
+ssh_agent_socket=
+while [[ ${1:-} == --share-ssh-agent ]]; do
+    [[ -S "${SSH_AUTH_SOCK:-}" ]] || fail "--share-ssh-agent requires SSH_AUTH_SOCK to point to a UNIX socket."
+    ssh_agent_socket="$(realpath -e -- "$SSH_AUTH_SOCK")"
+    shift
+done
+
+bin_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+source "$bin_dir/auto-update-app.bash"
+
+host_command=()
+if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
+    command -v lubox >/dev/null || fail "Lubox is required to reach host Podman from this container."
+    host_command=(lubox host-exec)
+fi
+
+podman_command=("${host_command[@]}" podman --remote=false --default-mounts-file=/dev/null)
+if ! rootless="$("${podman_command[@]}" info --format '{{.Host.Security.Rootless}}' </dev/null)" || [[ "$rootless" != true ]]; then
+    fail "A local, rootless Podman installation is required."
+fi
+
+host_home="$(cd -- "$HOME" && pwd -P)"
+work_dir="$(pwd -P)"
+[[ "$work_dir" != / ]] || fail "Start in the directory you want to share, rather than at the filesystem root."
+codex_home="$host_home/.codex"
+mkdir -p -- "$codex_home"
+
+# A path inside Lubox may refer to a different filesystem on the Fedora host.
+if (( ${#host_command[@]} )); then
+    local_paths="$(stat -Lc '%d:%i' -- "$codex_home" "$work_dir")"
+    if ! host_paths="$("${host_command[@]}" stat -Lc '%d:%i' -- "$codex_home" "$work_dir" </dev/null)" ||
+        [[ "$local_paths" != "$host_paths" ]]; then
+        fail "Both ~/.codex and the working directory must be shared with the Lubox host."
+    fi
+fi
+
+# Retain normal project paths for Codex sessions, while keeping system paths
+# and the container's own home clear of workspace mounts.
+if [[ "$work_dir/" = "$host_home/"* && "$work_dir/" != /home/node/* ]]; then
+    container_work_dir="$work_dir"
+else
+    container_work_dir="/workspace$work_dir"
+fi
+
+bind_mount() {
+    local source="$1" destination="$2"
+    printf 'type=bind,"source=%s","target=%s",bind-nonrecursive' "${source//\"/\"\"}" "${destination//\"/\"\"}"
+}
+
+write_git_config() {
+    local file="$1" scope entry key value
+    # Resolve includes using Git in the starting directory and keep global precedence.
+    git config --show-scope --includes --null --list </dev/null |
+        while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
+            [[ "$scope" == global ]] || continue
+            key="${entry%%$'\n'*}"
+            case "$key" in include.path|includeif.*.path) continue ;; esac
+            value="${entry#*$'\n'}"
+            if [[ "$entry" == "$key" ]]; then value=true; fi
+            git config --file "$file" --add -- "$key" "$value" </dev/null || return
+        done || return
+
+    [[ "$(git config --file "$file" --get gpg.format)" == ssh ]] || return 0
+    local public_key key_type key_data
+    public_key="$(git config --file "$file" --get user.signingkey)" || return 0
+    case "$public_key" in
+        ''|key::*|'ssh-'*' '*|'ecdsa-'*' '*|'sk-'*' '*) return 0 ;;
+        '~/'*) public_key="$host_home/${public_key#\~/}" ;;
+    esac
+    # An inline public key lets Git request the signature from the shared agent.
+    [[ "$public_key" == *.pub ]] || public_key+=.pub
+    [[ -f "$public_key" && -r "$public_key" ]] || return 0
+    IFS=$' \t' read -r key_type key_data _ < "$public_key" || true
+    if [[ "$key_type" == ssh-* || "$key_type" == ecdsa-* || "$key_type" == sk-* ]] &&
+        [[ "$key_data" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+        git config --file "$file" --replace-all user.signingkey "key::$key_type $key_data" </dev/null
+    fi
+}
+
+image=localhost/sandboxed-codex:latest
+cache_dir="$(auto_update_platform_cache_dir "$host_home/.local/cache/sandboxed-codex")"
+mkdir -p -- "$cache_dir"
+
+# The common updater accepts a Docker-style CLI. Use its Podman equivalent
+# only for this invocation, and serialize updates to the shared image.
+(
+    flock -x 9
+    docker() { "${podman_command[@]}" "$@"; }
+    auto_update_ensure_docker_build sandboxed-codex "$image" "$cache_dir" \
+        "$bin_dir/sandboxed-codex.Containerfile" 3
+) 9>"$cache_dir/.update.lock" </dev/null
+
+terminal_args=(--interactive)
+clipboard_args=()
+clipboard_dir=
+clipboard_pid=
+ssh_agent_args=()
+ssh_proxy_dir=
+ssh_proxy_pid=
+git_args=()
+git_config_file=
+codex_args=(/usr/local/bin/codex --sandbox danger-full-access
+    -c check_for_update_on_startup=false -c 'cli_auth_credentials_store="file"' "$@")
+
+cleanup_session() {
+    if [[ -n "$git_config_file" ]]; then
+        rm -f -- "$git_config_file"
+    fi
+    if [[ -n "$ssh_proxy_pid" ]]; then
+        kill "$ssh_proxy_pid" 2>/dev/null || true
+        wait "$ssh_proxy_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$ssh_proxy_dir" ]]; then
+        rm -f -- "$ssh_proxy_dir/agent.sock"
+        rmdir -- "$ssh_proxy_dir"
+    fi
+    if [[ -n "$clipboard_pid" ]]; then
+        kill "$clipboard_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$clipboard_dir" ]]; then
+        "${host_command[@]}" sh -c 'rm -f -- "$1/clipboard.sock" "$1/bridge.py" && rmdir -- "$1"' sh "$clipboard_dir" </dev/null
+    fi
+    if [[ -n "$clipboard_pid" ]]; then
+        wait "$clipboard_pid" 2>/dev/null || true
+    fi
+}
+
+wait_for_host_socket() {
+    "${host_command[@]}" sh -c '
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            [ -S "$1" ] && exit 0
+            sleep .1
+        done
+        exit 1
+    ' sh "$1" </dev/null
+}
+
+trap cleanup_session EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+git_config_file="$(mktemp "$cache_dir/.gitconfig.XXXXXXXX")"
+write_git_config "$git_config_file" || fail "Could not copy the global Git configuration."
+if [[ -s "$git_config_file" ]]; then
+    container_git_config=/run/sandboxed-codex.gitconfig
+    git_args=(--mount "$(bind_mount "$git_config_file" "$container_git_config"),readonly"
+        --env "GIT_CONFIG_GLOBAL=$container_git_config")
+else
+    rm -f -- "$git_config_file"
+    git_config_file=
+fi
+
+if [[ -n "$ssh_agent_socket" ]]; then
+    if (( ${#host_command[@]} )); then
+        local_socket="$(stat -Lc '%d:%i' -- "$ssh_agent_socket")"
+        host_socket="$("${host_command[@]}" stat -Lc '%d:%i' -- "$ssh_agent_socket" </dev/null 2>/dev/null)" || host_socket=
+        if [[ "$local_socket" != "$host_socket" ]]; then
+            # Lubox starts its own agent under its private /tmp.
+            ssh_proxy_dir="$(mktemp -d "$host_home/.local/cache/.codex-agent.XXXXXXXX")"
+            python3 "$bin_dir/sandboxed-codex-ssh-agent.py" "$ssh_agent_socket" "$ssh_proxy_dir/agent.sock" </dev/null &
+            ssh_proxy_pid=$!
+            ssh_agent_socket="$ssh_proxy_dir/agent.sock"
+            wait_for_host_socket "$ssh_agent_socket" || fail "Could not make the Lubox SSH agent visible to host Podman."
+        fi
+    fi
+    container_ssh_socket=/run/sandboxed-codex-ssh-agent.sock
+    ssh_agent_args=(--mount "$(bind_mount "$ssh_agent_socket" "$container_ssh_socket"),readonly"
+        --env "SSH_AUTH_SOCK=$container_ssh_socket")
+fi
+
+if [[ -t 0 && -t 1 ]]; then
+    terminal_args+=(--tty --env TERM --env COLORTERM)
+    if clipboard_dir="$("${host_command[@]}" sh -c '
+        if { [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; } ||
+            { [ -n "${DISPLAY:-}" ] && command -v xclip >/dev/null; }; then
+            mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/sandboxed-codex-clipboard.XXXXXXXX"
+        elif [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+            echo "sandboxed-codex: Clipboard images need wl-clipboard or xclip on the desktop host." >&2
+        fi
+    ' </dev/null)" && [[ -n "$clipboard_dir" ]]; then
+        "${host_command[@]}" install -m 600 -- "$bin_dir/sandboxed-codex-clipboard.py" "$clipboard_dir/bridge.py" </dev/null
+        "${host_command[@]}" python3 "$clipboard_dir/bridge.py" serve </dev/null &
+        clipboard_pid=$!
+        if wait_for_host_socket "$clipboard_dir/clipboard.sock"; then
+            clipboard_mount=/run/sandboxed-codex-clipboard
+            clipboard_args=(--mount "$(bind_mount "$clipboard_dir" "$clipboard_mount"),readonly")
+            codex_args=(/usr/bin/python3 "$clipboard_mount/bridge.py" session "${codex_args[@]}")
+        else
+            printf 'sandboxed-codex: Could not start the clipboard image bridge.\n' >&2
+        fi
+    fi
+fi
+
+# Use anonymous disk volumes for build files in /tmp and /var/tmp. Podman's
+# default tmpfs mounts for --read-only can exhaust RAM and swap. --rm cleans up.
+# Avoid relabeling arbitrary host project directories and ~/.codex.
+run_args=(run --rm --pull=never "${terminal_args[@]}" "${clipboard_args[@]}" "${ssh_agent_args[@]}" "${git_args[@]}" \
+    --userns=keep-id:uid=1000,gid=1000 --user=1000:1000 \
+    --cap-drop=ALL --security-opt=no-new-privileges --security-opt=label=disable \
+    --network=pasta:--no-map-gw,--map-guest-addr,none --env-host=false --http-proxy=false \
+    --sdnotify=ignore --init=false --image-volume=ignore \
+    --read-only --mount type=tmpfs,target=/home/node,tmpfs-mode=0700,U=true,notmpcopyup \
+    --mount type=volume,target=/tmp --mount type=volume,target=/var/tmp \
+    --mount "$(bind_mount "$codex_home" /home/node/.codex)" \
+    --mount "$(bind_mount "$work_dir" "$container_work_dir")" \
+    --workdir "$container_work_dir" \
+    --entrypoint /usr/bin/tini "$image" -g -- "${codex_args[@]}")
+
+if [[ -z "$clipboard_dir" && -z "$ssh_proxy_dir" && -z "$git_config_file" ]]; then
+    exec "${podman_command[@]}" "${run_args[@]}"
+fi
+"${podman_command[@]}" "${run_args[@]}"

@@ -32,6 +32,10 @@
 !/.local/bin/zellij
 !/.local/bin/zls
 !/.local/bin/auto-update-app.bash
+!/.local/bin/sandboxed-codex
+!/.local/bin/sandboxed-codex.Containerfile
+!/.local/bin/sandboxed-codex-clipboard.py
+!/.local/bin/sandboxed-codex-ssh-agent.py
 !/.local/bin/pi
 !/.local/bin/cmatrix
 !/.local/bin/sl
